@@ -1,0 +1,132 @@
+# RabbitMQ nodes as a StatefulSet: stable pod names (rabbitmq-0, -1, -2),
+# one 5Gi persistent volume per pod, and pods started in order.
+#
+# Needs a secret first:
+#   oc create secret generic rabbitmq-secret \
+#     --from-literal=username=admin \
+#     --from-literal=password='<choose-a-password>' \
+#     --from-literal=erlang-cookie="$(openssl rand -hex 32)"
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels:
+    app: rabbitmq
+spec:
+  serviceName: rabbitmq-headless
+  replicas: 3
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        # Every node must share the same Erlang cookie, in a file only the
+        # running user can read (mode 600). Secret mounts are read-only and
+        # group-readable, so copy the file into the data volume.
+        - name: erlang-cookie
+          image: rabbitmq-ocp:latest
+          command:
+            - sh
+            - -c
+            - cp /tmp/cookie/erlang-cookie /var/lib/rabbitmq/.erlang.cookie && chmod 600 /var/lib/rabbitmq/.erlang.cookie
+          volumeMounts:
+            - name: cookie
+              mountPath: /tmp/cookie
+            - name: data
+              mountPath: /var/lib/rabbitmq
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+      containers:
+        - name: rabbitmq
+          # Short name works because we run: oc set image-lookup rabbitmq-ocp
+          image: rabbitmq-ocp:latest
+          imagePullPolicy: Always
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # Full DNS node names, e.g. rabbit@rabbitmq-0.rabbitmq-headless.myproject.svc.cluster.local
+            - name: RABBITMQ_USE_LONGNAME
+              value: "true"
+            - name: RABBITMQ_NODENAME
+              value: rabbit@$(POD_NAME).rabbitmq-headless.$(POD_NAMESPACE).svc.cluster.local
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: username
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: password
+          ports:
+            - name: amqp
+              containerPort: 5672
+            - name: management
+              containerPort: 15672
+            - name: prometheus
+              containerPort: 15692
+            - name: cluster
+              containerPort: 25672
+            - name: epmd
+              containerPort: 4369
+          resources:
+            requests:
+              cpu: 200m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi   # headroom: crash recovery replays the WAL into memory
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 15
+          livenessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "status"]
+            initialDelaySeconds: 90
+            periodSeconds: 30
+            timeoutSeconds: 20
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+            - name: config
+              mountPath: /etc/rabbitmq/conf.d/20-cluster.conf
+              subPath: 20-cluster.conf
+          securityContext: *restricted
+      volumes:
+        - name: cookie
+          secret:
+            secretName: rabbitmq-secret
+            items:
+              - key: erlang-cookie
+                path: erlang-cookie
+        - name: config
+          configMap:
+            name: rabbitmq-config
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

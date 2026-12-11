@@ -1,0 +1,5 @@
+# Local secrets: never commit
+.env
+*.dec.yaml
+*.decrypted.yaml
+keys.txt

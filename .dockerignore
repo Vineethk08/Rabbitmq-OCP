@@ -1,0 +1,10 @@
+.git
+.gitignore
+README.md
+docker-compose.yaml
+openshift/
+.env
+.env.example
+.sops.yaml
+secrets/
+loadtest/
