@@ -1,0 +1,23 @@
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: rabbitmq-ocp
+  labels: {app: rabbitmq}
+spec:
+  lookupPolicy:
+    local: true          
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: rabbitmq-ocp
+  labels: {app: rabbitmq}
+spec:
+  source:
+    type: Binary        
+  strategy:
+    type: Docker
+  output:
+    to:
+      kind: ImageStreamTag
+      name: rabbitmq-ocp:4.1.6

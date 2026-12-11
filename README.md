@@ -1,103 +1,55 @@
-# Rabbitmq-OCP
-Deploying RabbitMQ on OCP: a 3-node RabbitMQ 4.1.6 (Erlang 27.3.4.6) cluster on OpenShift, built from a custom image.
+# RabbitMQ cluster on OpenShift Developer Sandbox
 
-## Layout
+A 3-node RabbitMQ 4.1.6 cluster (Erlang 27.3.4.6) that you can deploy into your own free
+[OpenShift Developer Sandbox](https://developers.redhat.com/developer-sandbox) with one command.
 
-```
-Dockerfile               RabbitMQ image (management, prometheus, k8s peer discovery), OpenShift-friendly permissions
-docker-compose.yaml      Run a single broker on your own machine (reads .env)
-.env.example             Template for .env (the real .env is git-ignored)
-.sops.yaml               SOPS rules: which files are encrypted, and for which age keys
-.dockerignore            Keeps the build upload small
-openshift/
-  01-configmap.yaml      Cluster formation, memory/disk alarms, queue membership growth
-  02-services.yaml       Headless service (node DNS) + client service
-  03-statefulset.yaml    3 RabbitMQ pods, 5Gi volume and 2Gi memory limit each
-  04-route.yaml          HTTPS URL for the management UI
-secrets/
-  rabbitmq-secret.enc.yaml   Username, password, Erlang cookie (encrypted with SOPS + age)
-loadtest/
-  Dockerfile             PerfTest image that runs under OpenShift's random UID
-  perf-job.sh            Start a PerfTest Job with any arguments
-  perf-test-job.yaml     Ready-made 90s max-throughput test
-```
+## Try it
 
-## Run locally (laptop with podman or docker)
+1. Log in to your sandbox from a terminal (in the web console: your name > **Copy login command**):
+   ```bash
+   oc login --token=... --server=...
+   ```
+2. Deploy:
+   ```bash
+   ./deploy.sh
+   ```
+   Takes about 5 minutes the first time (it builds the image). At the end it prints the web UI
+   link, username and password. Nothing secret is stored in this repo: the password is generated
+   on your first run.
+3. Open the link and log in. **Overview > Nodes** shows the 3 RabbitMQ nodes.
+
+## See it working
 
 ```bash
-cp .env.example .env           # then set a real password in .env
-podman compose up --build      # or: docker compose up --build
-# UI: http://localhost:15672   AMQP: localhost:5672
-```
+# The 3 nodes form one cluster
+oc exec rabbitmq-0 -- rabbitmq-diagnostics cluster_status
 
-## Deploy to OpenShift
-
-```bash
-# 1. Build the image in the cluster
-oc new-build --name rabbitmq-ocp --binary --strategy docker
-oc start-build rabbitmq-ocp --from-dir=. --follow
-oc set image-lookup rabbitmq-ocp
-
-# 2. Credentials + Erlang cookie (needs the age key, see "Secrets" below)
-sops -d secrets/rabbitmq-secret.enc.yaml | oc apply -f -
-
-# 3. Deploy
-oc apply -f openshift/
+# Kill a node: the others keep running and OpenShift restarts it within a minute
+oc delete pod rabbitmq-1
 oc get pods -l app=rabbitmq -w
 ```
 
-## Use it
+In the UI, create a queue under **Queues and Streams**: it becomes a *quorum* queue, which keeps a
+copy of every message on all 3 nodes, so no message is lost when one node goes down.
 
-```bash
-oc exec rabbitmq-0 -- rabbitmq-diagnostics cluster_status        # should list 3 running nodes
-oc get route rabbitmq-management -o jsonpath='https://{.spec.host}{"\n"}'
-oc get secret rabbitmq-secret -o jsonpath='{.data.password}' | base64 -d; echo
-oc port-forward svc/rabbitmq 15672:15672 5672:5672               # reach it on localhost
-oc scale statefulset rabbitmq --replicas=5                       # keep it odd
-```
+## How it works
 
-Apps inside the cluster connect to `amqp://rabbitmq:5672`.
+| File | What it does |
+|---|---|
+| `Dockerfile` | Official RabbitMQ image, plus permissions OpenShift needs (it runs containers as a random user) |
+| `openshift/build.yaml` | Builds that image inside OpenShift |
+| `openshift/statefulset.yaml` | Runs 3 RabbitMQ pods (`rabbitmq-0/1/2`), each with its own 5Gi disk |
+| `openshift/services.yaml` | Gives each pod a fixed DNS name so they can find each other, plus the address apps use |
+| `openshift/configmap.yaml` | RabbitMQ settings: nodes 1 and 2 join node 0; queues default to quorum queues |
+| `openshift/route.yaml` | Public HTTPS link to the web UI |
+| `openshift/signals.yaml` | Always-on sender: 100 messages/second to the queue `signals`, read back as they arrive |
+| `deploy.sh` | Runs all of the above in order |
 
-## Secrets
+Apps in the same project connect to `amqp://admin:<password>@rabbitmq:5672`.
 
-Secrets are committed **encrypted** with [SOPS](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age).
-Only the values are encrypted; names and labels stay readable so diffs make sense.
-
-| Secret | Where | In Git? |
-|---|---|---|
-| OpenShift credentials + Erlang cookie | `secrets/rabbitmq-secret.enc.yaml` | Yes, encrypted |
-| Local docker-compose password | `.env` | No (git-ignored); `.env.example` is the template |
-| age private key | `~/.config/sops/age/keys.txt` | **Never.** Back it up in a password manager |
-
-```bash
-sops secrets/rabbitmq-secret.enc.yaml                        # edit in $EDITOR, re-encrypted on save
-sops -d secrets/rabbitmq-secret.enc.yaml | oc apply -f -     # push to OpenShift
-sops -d secrets/rabbitmq-secret.enc.yaml | oc diff -f -      # compare with what's in the cluster
-```
-
-Give a teammate access: they run `age-keygen -o ~/.config/sops/age/keys.txt` and send you their
-**public** key; add it to `.sops.yaml` (comma-separated), then run `sops updatekeys secrets/rabbitmq-secret.enc.yaml`.
-
-Two traps:
-- **Password:** `RABBITMQ_DEFAULT_PASS` is only used on the cluster's very first start. To change it later, run
-  `oc exec rabbitmq-0 -- rabbitmqctl change_password admin '<new>'`, *then* update the encrypted secret.
-- **Erlang cookie:** never change it on a running cluster. Nodes with different cookies cannot talk, so a
-  rolling restart splits the cluster. Changing it means stopping all nodes at once.
-
-Production: replace the encrypted file with an External Secrets Operator `ExternalSecret` that reads from
-Vault or AWS Secrets Manager. The StatefulSet does not change, because it still reads `rabbitmq-secret`.
-
-## Rebuild after changing the Dockerfile
-
-```bash
-oc start-build rabbitmq-ocp --from-dir=. --follow
-oc rollout restart statefulset rabbitmq
-```
-
-## Remove everything
+## Remove it
 
 ```bash
 oc delete -f openshift/
 oc delete pvc,secret -l app=rabbitmq
-oc delete bc,is rabbitmq-ocp perf-test
 ```

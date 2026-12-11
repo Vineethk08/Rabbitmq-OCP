@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-config
+  labels: {app: rabbitmq}
+data:
+  # Mounted as /etc/rabbitmq/conf.d/20-cluster.conf
+  20-cluster.conf: |
+    # rabbitmq-1 and rabbitmq-2 join rabbitmq-0 to form one cluster
+    cluster_formation.peer_discovery_backend = k8s
+    # Queues declared without a type are quorum queues (3 copies)
+    default_queue_type = quorum
+    # Block publishers before memory or disk runs out
+    vm_memory_high_watermark.relative = 0.6
+    disk_free_limit.absolute = 1GB

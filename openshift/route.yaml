@@ -1,0 +1,11 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: rabbitmq
+  labels: {app: rabbitmq}
+spec:
+  to: {kind: Service, name: rabbitmq}
+  port: {targetPort: management}
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

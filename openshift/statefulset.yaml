@@ -1,0 +1,65 @@
+# 3 RabbitMQ nodes (rabbitmq-0, -1, -2), each with its own disk.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels: {app: rabbitmq}
+spec:
+  serviceName: rabbitmq-headless
+  replicas: 3
+  selector:
+    matchLabels: {app: rabbitmq}
+  template:
+    metadata:
+      labels: {app: rabbitmq}
+    spec:
+      initContainers:
+        # Copy the shared Erlang cookie into place with the permissions RabbitMQ requires
+        - name: erlang-cookie
+          image: rabbitmq-ocp:4.1.6
+          command: ["sh", "-c", "cp /tmp/cookie/erlang-cookie /var/lib/rabbitmq/.erlang.cookie && chmod 600 /var/lib/rabbitmq/.erlang.cookie"]
+          volumeMounts:
+            - {name: cookie, mountPath: /tmp/cookie}
+            - {name: data, mountPath: /var/lib/rabbitmq}
+      containers:
+        - name: rabbitmq
+          image: rabbitmq-ocp:4.1.6
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: RABBITMQ_USE_LONGNAME
+              value: "true"
+            - name: RABBITMQ_NODENAME
+              value: rabbit@$(POD_NAME).rabbitmq-headless.$(POD_NAMESPACE).svc.cluster.local
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom: {secretKeyRef: {name: rabbitmq-secret, key: username}}
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: {secretKeyRef: {name: rabbitmq-secret, key: password}}
+          ports:
+            - {name: amqp, containerPort: 5672}
+            - {name: management, containerPort: 15672}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {cpu: "2", memory: 2Gi}
+          readinessProbe:
+            tcpSocket: {port: amqp}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/rabbitmq}
+            - {name: config, mountPath: /etc/rabbitmq/conf.d/20-cluster.conf, subPath: 20-cluster.conf}
+      volumes:
+        - name: cookie
+          secret:
+            secretName: rabbitmq-secret
+            items: [{key: erlang-cookie, path: erlang-cookie}]
+        - name: config
+          configMap: {name: rabbitmq-config}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: {storage: 5Gi}
