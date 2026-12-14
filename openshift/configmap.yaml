@@ -6,10 +6,17 @@ metadata:
 data:
   # Mounted as /etc/rabbitmq/conf.d/20-cluster.conf
   20-cluster.conf: |
-    # rabbitmq-1 and rabbitmq-2 join rabbitmq-0 to form one cluster
+    # The name shown in the web UI and on every Prometheus metric
+    cluster_name = rabbitmq-cluster
+    # rabbitmq-node-2 and rabbitmq-node-3 join rabbitmq-node-1 to form one cluster
     cluster_formation.peer_discovery_backend = k8s
+    cluster_formation.k8s.ordinal_start = 1
     # Queues declared without a type are quorum queues (3 copies)
     default_queue_type = quorum
+    # A queue created while some nodes were still starting gets copies on only the nodes that
+    # were up. This adds the missing copies automatically, so every queue ends up on all 3 nodes.
+    quorum_queue.continuous_membership_reconciliation.enabled = true
+    quorum_queue.continuous_membership_reconciliation.target_group_size = 3
     # Block publishers before memory or disk runs out
     vm_memory_high_watermark.relative = 0.6
     disk_free_limit.absolute = 1GB

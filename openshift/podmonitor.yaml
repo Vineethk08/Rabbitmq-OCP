@@ -1,0 +1,14 @@
+# Tells OpenShift's built-in Prometheus to collect RabbitMQ's metrics from every node
+# every 30 seconds. See them in the web console: Observe > Metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: rabbitmq-cluster
+  labels: {app: rabbitmq}
+spec:
+  selector:
+    matchLabels: {app: rabbitmq}
+  podMetricsEndpoints:
+    - port: prometheus
+      path: /metrics
+      interval: 5s

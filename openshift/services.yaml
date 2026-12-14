@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: rabbitmq-headless
+  name: rabbitmq-nodes
   labels: {app: rabbitmq}
 spec:
   clusterIP: None
@@ -12,11 +12,11 @@ spec:
     - {name: epmd, port: 4369}
     - {name: cluster, port: 25672}
 ---
-# What apps connect to: amqp://rabbitmq:5672
+# What apps connect to: amqp://rabbitmq-cluster:5672
 apiVersion: v1
 kind: Service
 metadata:
-  name: rabbitmq
+  name: rabbitmq-cluster
   labels: {app: rabbitmq}
 spec:
   selector: {app: rabbitmq}

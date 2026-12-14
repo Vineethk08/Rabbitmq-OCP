@@ -18,9 +18,9 @@ fi
 
 # 3. The cluster
 oc apply -f openshift/
-oc rollout status statefulset/rabbitmq --timeout=10m
+oc rollout status statefulset/rabbitmq-node --timeout=10m
 
 echo
-echo "UI:       https://$(oc get route rabbitmq -o jsonpath='{.spec.host}')"
+echo "UI:       https://$(oc get route rabbitmq-cluster -o jsonpath='{.spec.host}')"
 echo "Username: admin"
 echo "Password: $(oc get secret rabbitmq-secret -o jsonpath='{.data.password}' | base64 -d)"

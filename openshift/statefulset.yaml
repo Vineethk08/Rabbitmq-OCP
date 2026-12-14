@@ -1,12 +1,13 @@
-# 3 RabbitMQ nodes (rabbitmq-0, -1, -2), each with its own disk.
+# 3 RabbitMQ nodes (rabbitmq-node-1, -2, -3), each with its own disk.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: rabbitmq
+  name: rabbitmq-node
   labels: {app: rabbitmq}
 spec:
-  serviceName: rabbitmq-headless
+  serviceName: rabbitmq-nodes
   replicas: 3
+  ordinals: {start: 1}   # number pods from 1: rabbitmq-node-1, -2, -3
   selector:
     matchLabels: {app: rabbitmq}
   template:
@@ -32,7 +33,7 @@ spec:
             - name: RABBITMQ_USE_LONGNAME
               value: "true"
             - name: RABBITMQ_NODENAME
-              value: rabbit@$(POD_NAME).rabbitmq-headless.$(POD_NAMESPACE).svc.cluster.local
+              value: rabbit@$(POD_NAME).rabbitmq-nodes.$(POD_NAMESPACE).svc.cluster.local
             - name: RABBITMQ_DEFAULT_USER
               valueFrom: {secretKeyRef: {name: rabbitmq-secret, key: username}}
             - name: RABBITMQ_DEFAULT_PASS
@@ -40,6 +41,7 @@ spec:
           ports:
             - {name: amqp, containerPort: 5672}
             - {name: management, containerPort: 15672}
+            - {name: prometheus, containerPort: 15692}
           resources:
             requests: {cpu: 500m, memory: 1Gi}
             limits: {cpu: "2", memory: 2Gi}

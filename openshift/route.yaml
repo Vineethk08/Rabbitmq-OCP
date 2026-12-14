@@ -1,10 +1,10 @@
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
-  name: rabbitmq
+  name: rabbitmq-cluster
   labels: {app: rabbitmq}
 spec:
-  to: {kind: Service, name: rabbitmq}
+  to: {kind: Service, name: rabbitmq-cluster}
   port: {targetPort: management}
   tls:
     termination: edge

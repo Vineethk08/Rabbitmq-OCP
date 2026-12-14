@@ -61,9 +61,9 @@ spec:
               # URL-encode the password (@ : / % would break the connection string)
               PASS=$(printf '%s' "$RMQ_PASS" | sed 's/%/%25/g; s/@/%40/g; s/:/%3A/g; s#/#%2F#g')
               exec java -jar /perf_test/perf-test.jar \
-                --uri "amqp://$RMQ_USER:$PASS@rabbitmq:5672/%2F" \
+                --uri "amqp://$RMQ_USER:$PASS@rabbitmq-cluster:5672/%2F" \
                 --queue signals --auto-delete false --flag persistent \
-                --producers 1 --consumers 1 --rate 100 --size 200 \
+                --producers 1 --consumers 1 --rate 20000 --size 200 \
                 --interval 60
           resources:
             requests: {cpu: 100m, memory: 256Mi}
