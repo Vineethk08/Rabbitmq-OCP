@@ -8,20 +8,23 @@ always something to look at.
 Every queue is a quorum queue, which keeps a copy on all 3 nodes. Any one node can go down and
 you lose neither messages nor service.
 
+**Full documentation, from setup to workflows and troubleshooting, is in [docs/](docs/README.md).**
+This README covers the RabbitMQ cluster itself.
+
 ## Names at a glance
 
-| Thing | Name | Notes |
-|---|---|---|
-| The cluster | `rabbitmq-cluster` | Shown in the web UI and on every metric |
-| The 3 nodes (pods) | `rabbitmq-node-1`, `rabbitmq-node-2`, `rabbitmq-node-3` | One RabbitMQ node per pod |
-| Their disks | `data-rabbitmq-node-1/2/3` | 5Gi each, kept even when pods stop |
-| Address for apps | `rabbitmq-cluster:5672` | `amqp://admin:<password>@rabbitmq-cluster:5672` |
-| Web UI | route `rabbitmq-cluster` | Public HTTPS link |
-| Node-to-node DNS | `rabbitmq-nodes` | e.g. `rabbitmq-node-2.rabbitmq-nodes` |
-| Test sender | `signals` | Publishes and consumes on the queue `signals` |
-| Login | secret `rabbitmq-secret` | User `admin`. The password is generated on the first deploy |
+| Thing              | Name                                                    | Notes |
+|--------------------|---------------------------------------------------------|                                                      
+| The cluster        | rabbitmq-cluster                                        | Shown in the web UI and on every metric 
+| The 3 nodes (pods) | rabbitmq-node-1, rabbitmq-node-2, rabbitmq-node-3       | One RabbitMQ node per pod 
+| Their disks        |  data-rabbitmq-node-1/2/3                               | 5Gi each, kept even when pods stop 
+| Address for apps   |  rabbitmq-cluster:5672                                  | `amqp://admin:<password>@rabbitmq-cluster:5672` 
+| Web UI             | route:  rabbitmq-cluster                                | Public HTTPS link 
+| Node-to-node DNS   |  rabbitmq-nodes                                         | e.g. `rabbitmq-node-2.rabbitmq-nodes` 
+| Test sender        |  load-generator                                         | Publishes and consumes on the queue `signals` 
+| Login              | secret:  rabbitmq-secret                                | User `admin`. The password is generated on the first deploy 
 
----
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 ## Deploy
 
@@ -48,27 +51,27 @@ oc project -q
 ```
 **You should see** your sandbox user name, then a project name ending in `-dev`.
 
-**If you get an error** like `Unauthorized`, your login has expired (tokens last about a day). Copy
+**If you get an error** like `Unauthorized`, your login has expired . Copy
 the login command from the web console again.
 
 ### 2. Are the pods running?
 ```bash
-oc get pods -l 'app in (rabbitmq,signals)'
+oc get pods -l 'app in (rabbitmq,load-generator)'
 ```
 **You should see** 4 pods, all `Running`:
 ```
-NAME                      READY   STATUS    RESTARTS   AGE
-rabbitmq-node-1           1/1     Running   0          22m
-rabbitmq-node-2           1/1     Running   0          22m
-rabbitmq-node-3           1/1     Running   0          22m
-signals-bf9578c5d-984k7   1/1     Running   0          13m
+NAME                             READY   STATUS    RESTARTS   AGE
+rabbitmq-node-1                  1/1     Running   0          22m
+rabbitmq-node-2                  1/1     Running   0          22m
+rabbitmq-node-3                  1/1     Running   0          22m
+load-generator-bf9578c5d-984k7   1/1     Running   0          13m
 ```
 **If you see `No resources found`**, the sandbox has paused your project. It scales everything to 0
 after about 12 hours. Your data is safe on the disks. Start it again:
 ```bash
 oc scale statefulset rabbitmq-node --replicas=3
 oc rollout status statefulset/rabbitmq-node     # waits until all 3 are ready, about 1-2 minutes
-oc scale deployment signals --replicas=1
+oc scale deployment load-generator --replicas=1
 ```
 The nodes start one at a time (1, then 2, then 3), so for a minute you'll see some pods still
 `ContainerCreating` or `0/1`. That's normal.
@@ -99,7 +102,7 @@ top. That's harmless: OpenShift is telling you which of the pod's two containers
 
 ### 4. Are messages flowing?
 ```bash
-oc logs deploy/signals --tail=3
+oc logs deploy/load-generator --tail=3
 ```
 **You should see** one line per minute like this:
 ```
@@ -133,11 +136,11 @@ If the link shows "Application is not available", the pods are paused (see step 
 ### Kill a node and check that no messages are lost
 
 This is the main reason the cluster exists, so it's worth seeing for yourself. First, add this
-helper to your terminal. It runs RabbitMQ's PerfTest tool inside the `signals` pod, which already
+helper to your terminal. It runs RabbitMQ's PerfTest tool inside the `load-generator` pod, which already
 has the login. It also encodes the password, which matters if the password contains `@`, `:` or
 `/`.
 ```bash
-perftest() { oc exec deploy/signals -- sh -c 'P=$(printf %s "$RMQ_PASS" | sed "s/%/%25/g; s/@/%40/g; s/:/%3A/g; s#/#%2F#g"); exec java -jar /perf_test/perf-test.jar --uri "amqp://$RMQ_USER:$P@rabbitmq-cluster:5672/%2F" "$@"' sh "$@"; }
+perftest() { oc exec deploy/load-generator -- sh -c 'P=$(printf %s "$RMQ_PASS" | sed "s/%/%25/g; s/@/%40/g; s/:/%3A/g; s#/#%2F#g"); exec java -jar /perf_test/perf-test.jar --uri "amqp://$RMQ_USER:$P@rabbitmq-cluster:5672/%2F" "$@"' sh "$@"; }
 ```
 The helper only lasts until you close the terminal.
 
@@ -174,13 +177,13 @@ oc exec rabbitmq-node-1 -- rabbitmqctl delete_queue test-persist
 perftest --queue load-test --producers 2 --consumers 2 --size 1000 --time 60 --flag persistent
 ```
 It prints a line every second with the send and receive rates, and a summary at the end. The
-`load-test` queue deletes itself when the test stops. The `signals` sender keeps running alongside
+`load-test` queue deletes itself when the test stops. The `load-generator` sender keeps running alongside
 it, so the two share the cluster.
 
 ### How fast can it go?
 
-Raise `--rate` in [openshift/signals.yaml](openshift/signals.yaml) and run
-`oc apply -f openshift/signals.yaml`. Then watch `oc logs deploy/signals -f`.
+Raise `--rate` in [openshift/load-generator.yaml](openshift/load-generator.yaml) and run
+`oc apply -f openshift/load-generator.yaml`. Then watch `oc logs deploy/load-generator -f`.
 
 As a reference point, with `--rate 20000` this cluster managed about **13,000-15,000 msg/s**, at a
 median latency of about **160-260 ms**. At `--rate 100` it was 100 msg/s at about **5 ms**. When
@@ -190,8 +193,8 @@ nodes before it counts as delivered. That's the main cost.
 
 To stop the sender, or start it again:
 ```bash
-oc scale deployment signals --replicas=0
-oc scale deployment signals --replicas=1
+oc scale deployment load-generator --replicas=0
+oc scale deployment load-generator --replicas=1
 ```
 
 ---
@@ -242,7 +245,7 @@ oc adm top pods -l app=rabbitmq
 | A pod in `CrashLoopBackOff` | RabbitMQ fails on startup | `oc logs <pod> --previous` |
 | Readiness probe failed, in the first minute | The node is still booting | Nothing. It goes away once port 5672 answers |
 | An app gets `Connection refused` while the pods are fine | Often a password with `@`, `:` or `/` that isn't encoded in the URL | Encode it (`@` becomes `%40`), as the `perftest` helper does |
-| `sent` much lower than `--rate`, or high latency | The cluster is at its limit | Lower `--rate` in `signals.yaml` |
+| `sent` much lower than `--rate`, or high latency | The cluster is at its limit | Lower `--rate` in `load-generator.yaml` |
 | Publishers block and `alarms` shows `memory` or `disk` | A node passed 60% of its 2Gi memory, or has less than 1GB disk free | Read the queue backlog faster, or lower the rate |
 | A queue has fewer than 3 `members` | It was created while some nodes were starting | It repairs itself within a few minutes. To fix it now: `oc exec rabbitmq-node-1 -- rabbitmq-queues grow rabbit@rabbitmq-node-2.rabbitmq-nodes.<project>.svc.cluster.local all` |
 
@@ -251,7 +254,7 @@ oc adm top pods -l app=rabbitmq
 ## Metrics in Prometheus
 
 Every node serves Prometheus metrics on port 15692, and OpenShift's built-in Prometheus collects
-them every 30 seconds ([openshift/podmonitor.yaml](openshift/podmonitor.yaml)).
+them every 5 seconds ([openshift/podmonitor.yaml](openshift/podmonitor.yaml)).
 
 In the web console, go to **Observe > Metrics**, choose **Custom query**, and try:
 
@@ -280,11 +283,13 @@ curl -s localhost:15692/metrics | grep -v '^#' | head -40
 | [deploy.sh](deploy.sh) | Builds the image and creates the login (first run only), applies everything, waits for the nodes and prints the link |
 | [openshift/build.yaml](openshift/build.yaml) | Builds the image inside OpenShift and stores it in the project |
 | [openshift/statefulset.yaml](openshift/statefulset.yaml) | The 3 nodes, `rabbitmq-node-1/2/3`, each with its own 5Gi disk. They start one at a time |
-| [openshift/services.yaml](openshift/services.yaml) | `rabbitmq-cluster`, the address apps use, and `rabbitmq-nodes`, which gives each node a fixed DNS name so the nodes can find each other |
-| [openshift/configmap.yaml](openshift/configmap.yaml) | RabbitMQ settings: the cluster name, nodes 2 and 3 joining node 1, quorum queues by default, automatic repair of missing copies, and the memory and disk limits |
+| [openshift/services.yaml](openshift/services.yaml) | `rabbitmq-cluster`, the address apps use, and `rabbitmq-nodes`, which gives each node a fixed DNS name so the nodes can find each other. It also asks OpenShift for the TLS certificate (secret `rabbitmq-tls`) |
+| [openshift/configmap.yaml](openshift/configmap.yaml) | RabbitMQ settings: the cluster name, nodes 2 and 3 joining node 1, quorum queues by default, automatic repair of missing copies, the memory and disk limits, and the TLS ports 5671 and 15671 |
 | [openshift/route.yaml](openshift/route.yaml) | The public HTTPS link to the web UI |
 | [openshift/podmonitor.yaml](openshift/podmonitor.yaml) | Has OpenShift's Prometheus collect the metrics |
-| [openshift/signals.yaml](openshift/signals.yaml) | The always-on test sender. Its image builds itself the first time you apply it |
+| [openshift/load-generator.yaml](openshift/load-generator.yaml) | The always-on test sender. Its image builds itself the first time you apply it |
+| [services/](services/README.md) | Three Python microservices sending IP and communication signals over TLS, plus a processor that validates them and raises alerts. See its README |
+| [operator/](operator/README.md) | The same cluster run by the RabbitMQ operators, kept for a cluster where you have cluster-admin |
 
 ## Remove everything
 

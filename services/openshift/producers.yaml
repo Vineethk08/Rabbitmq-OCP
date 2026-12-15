@@ -1,0 +1,160 @@
+# The three producer microservices. Each is a Job: it sends SIGNAL_COUNT signals, then finishes.
+# Start a new run with: services/run-signals.sh   (deletes the previous run's Jobs first)
+#
+# RUN_ID is the Job's unique ID. If a pod fails and the Job retries, the retry has the same RUN_ID,
+# so it produces the same message IDs and the processor drops the ones that already arrived.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ipflow-exporter
+  labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: ipflow-exporter}
+spec:
+  backoffLimit: 3                 # retry a failed run up to 3 times
+  activeDeadlineSeconds: 1800     # give up after 30 minutes
+  ttlSecondsAfterFinished: 86400  # keep the finished Job and its logs for a day
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: ipflow-exporter,
+               app.kubernetes.io/component: producer}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: producer
+          image: signal-services:latest
+          imagePullPolicy: Always
+          command: ["python", "-m", "signalkit.producer"]
+          env:
+            - {name: SIGNAL_SOURCE, value: ipflow-exporter}
+            - {name: SIGNAL_COUNT, value: "5000"}
+            - {name: SIGNAL_RATE, value: "0"}     # messages per second; 0 = as fast as RabbitMQ confirms
+            - name: RUN_ID
+              valueFrom: {fieldRef: {fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']"}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: AMQP_HOST, value: rabbitmq-cluster.$(POD_NAMESPACE).svc}
+            - {name: AMQP_PORT, value: "5671"}
+            - {name: AMQP_VHOST, value: signals}
+            - {name: AMQP_EXCHANGE, value: signals}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          volumeMounts:
+            - {name: ca, mountPath: /var/run/secrets/rabbitmq-ca, readOnly: true}
+            - {name: credentials, mountPath: /var/run/secrets/amqp, readOnly: true}
+      volumes:
+        - name: ca
+          configMap: {name: signals-service-ca}
+        - name: credentials
+          secret: {secretName: amqp-ipflow-exporter, defaultMode: 0440}   # only this service's own login
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: netlink-poller
+  labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: netlink-poller}
+spec:
+  backoffLimit: 3                 # retry a failed run up to 3 times
+  activeDeadlineSeconds: 1800     # give up after 30 minutes
+  ttlSecondsAfterFinished: 86400  # keep the finished Job and its logs for a day
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: netlink-poller,
+               app.kubernetes.io/component: producer}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: producer
+          image: signal-services:latest
+          imagePullPolicy: Always
+          command: ["python", "-m", "signalkit.producer"]
+          env:
+            - {name: SIGNAL_SOURCE, value: netlink-poller}
+            - {name: SIGNAL_COUNT, value: "5000"}
+            - {name: SIGNAL_RATE, value: "0"}     # messages per second; 0 = as fast as RabbitMQ confirms
+            - name: RUN_ID
+              valueFrom: {fieldRef: {fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']"}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: AMQP_HOST, value: rabbitmq-cluster.$(POD_NAMESPACE).svc}
+            - {name: AMQP_PORT, value: "5671"}
+            - {name: AMQP_VHOST, value: signals}
+            - {name: AMQP_EXCHANGE, value: signals}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          volumeMounts:
+            - {name: ca, mountPath: /var/run/secrets/rabbitmq-ca, readOnly: true}
+            - {name: credentials, mountPath: /var/run/secrets/amqp, readOnly: true}
+      volumes:
+        - name: ca
+          configMap: {name: signals-service-ca}
+        - name: credentials
+          secret: {secretName: amqp-netlink-poller, defaultMode: 0440}   # only this service's own login
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sip-event-feed
+  labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: sip-event-feed}
+spec:
+  backoffLimit: 3                 # retry a failed run up to 3 times
+  activeDeadlineSeconds: 1800     # give up after 30 minutes
+  ttlSecondsAfterFinished: 86400  # keep the finished Job and its logs for a day
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: sip-event-feed,
+               app.kubernetes.io/component: producer}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: producer
+          image: signal-services:latest
+          imagePullPolicy: Always
+          command: ["python", "-m", "signalkit.producer"]
+          env:
+            - {name: SIGNAL_SOURCE, value: sip-event-feed}
+            - {name: SIGNAL_COUNT, value: "5000"}
+            - {name: SIGNAL_RATE, value: "0"}     # messages per second; 0 = as fast as RabbitMQ confirms
+            - name: RUN_ID
+              valueFrom: {fieldRef: {fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']"}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: AMQP_HOST, value: rabbitmq-cluster.$(POD_NAMESPACE).svc}
+            - {name: AMQP_PORT, value: "5671"}
+            - {name: AMQP_VHOST, value: signals}
+            - {name: AMQP_EXCHANGE, value: signals}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          volumeMounts:
+            - {name: ca, mountPath: /var/run/secrets/rabbitmq-ca, readOnly: true}
+            - {name: credentials, mountPath: /var/run/secrets/amqp, readOnly: true}
+      volumes:
+        - name: ca
+          configMap: {name: signals-service-ca}
+        - name: credentials
+          secret: {secretName: amqp-sip-event-feed, defaultMode: 0440}   # only this service's own login

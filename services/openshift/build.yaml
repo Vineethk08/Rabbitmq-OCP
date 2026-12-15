@@ -1,0 +1,25 @@
+# Builds the image signal-services:latest from the services/ folder (one image for all services)
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: signal-services
+  labels: {app.kubernetes.io/part-of: signal-services}
+spec:
+  lookupPolicy:
+    local: true   # lets pods in this project use the short name signal-services:latest
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: signal-services
+  labels: {app.kubernetes.io/part-of: signal-services}
+spec:
+  source:
+    type: Binary   # the code is uploaded by: oc start-build signal-services --from-dir=services
+  strategy:
+    type: Docker
+  output:
+    to: {kind: ImageStreamTag, name: "signal-services:latest"}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}

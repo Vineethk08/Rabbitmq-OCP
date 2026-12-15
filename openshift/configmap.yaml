@@ -20,3 +20,18 @@ data:
     # Block publishers before memory or disk runs out
     vm_memory_high_watermark.relative = 0.6
     disk_free_limit.absolute = 1GB
+    # TLS (encrypted) listeners: AMQP on 5671, web UI/API on 15671. The certificate is issued
+    # by OpenShift's service CA for rabbitmq-cluster.<project>.svc (see services.yaml) and
+    # renewed by OpenShift automatically. The plain ports 5672 and 15672 stay open for the
+    # perf-test generator and the web UI route.
+    listeners.ssl.default = 5671
+    ssl_options.certfile = /etc/rabbitmq/tls/tls.crt
+    ssl_options.keyfile = /etc/rabbitmq/tls/tls.key
+    ssl_options.verify = verify_none
+    ssl_options.fail_if_no_peer_cert = false
+    ssl_options.versions.1 = tlsv1.3
+    ssl_options.versions.2 = tlsv1.2
+    management.tcp.port = 15672
+    management.ssl.port = 15671
+    management.ssl.certfile = /etc/rabbitmq/tls/tls.crt
+    management.ssl.keyfile = /etc/rabbitmq/tls/tls.key

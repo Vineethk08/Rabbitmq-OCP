@@ -1,0 +1,69 @@
+# signal-analyzer: reads every signal from signals.ingest, validates it, runs the detection rules
+# and logs alerts. Runs all the time; restarts itself if it crashes or stops responding.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: signal-analyzer
+  labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: signal-analyzer}
+  annotations:
+    # Restart with the new image whenever signal-services is rebuilt
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"signal-services:latest"},"fieldPath":"spec.template.spec.containers[0].image"}]'
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app.kubernetes.io/name: signal-analyzer}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: signal-analyzer,
+               app.kubernetes.io/component: processor}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: processor
+          image: signal-services:latest
+          command: ["python", "-m", "signalkit.processor"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: AMQP_HOST, value: rabbitmq-cluster.$(POD_NAMESPACE).svc}
+            - {name: AMQP_PORT, value: "5671"}
+            - {name: AMQP_VHOST, value: signals}
+            - {name: AMQP_QUEUE, value: signals.ingest}
+            - {name: AMQP_PREFETCH, value: "100"}
+            - {name: INTERNAL_NETWORKS, value: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"}
+            - {name: STATS_INTERVAL_S, value: "30"}
+            - {name: LOG_LEVEL, value: INFO}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          # Alive: the main loop touches /tmp/health/alive every second
+          livenessProbe:
+            exec: {command: ["sh", "-c", "test -n \"$(find /tmp/health/alive -mmin -1)\""]}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          # Ready: connected to RabbitMQ and consuming
+          readinessProbe:
+            exec: {command: ["test", "-f", "/tmp/health/ready"]}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: ca, mountPath: /var/run/secrets/rabbitmq-ca, readOnly: true}
+            - {name: credentials, mountPath: /var/run/secrets/amqp, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: ca
+          configMap: {name: signals-service-ca}
+        - name: credentials
+          secret: {secretName: amqp-signal-analyzer, defaultMode: 0440}

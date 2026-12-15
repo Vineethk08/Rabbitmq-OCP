@@ -40,7 +40,9 @@ spec:
               valueFrom: {secretKeyRef: {name: rabbitmq-secret, key: password}}
           ports:
             - {name: amqp, containerPort: 5672}
+            - {name: amqps, containerPort: 5671}
             - {name: management, containerPort: 15672}
+            - {name: management-tls, containerPort: 15671}
             - {name: prometheus, containerPort: 15692}
           resources:
             requests: {cpu: 500m, memory: 1Gi}
@@ -51,7 +53,10 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /var/lib/rabbitmq}
             - {name: config, mountPath: /etc/rabbitmq/conf.d/20-cluster.conf, subPath: 20-cluster.conf}
+            - {name: tls, mountPath: /etc/rabbitmq/tls, readOnly: true}
       volumes:
+        - name: tls
+          secret: {secretName: rabbitmq-tls}   # created by OpenShift from the annotation in services.yaml
         - name: cookie
           secret:
             secretName: rabbitmq-secret

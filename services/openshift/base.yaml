@@ -1,0 +1,39 @@
+# OpenShift fills this ConfigMap with its service CA certificate (key service-ca.crt). The services
+# use it to check that they're really talking to RabbitMQ before sending any password.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: signals-service-ca
+  labels: {app.kubernetes.io/part-of: signal-services}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+data: {}
+---
+# Network lockdown for every signal-services pod:
+# - nothing may connect to them (they serve nothing)
+# - they may only connect to RabbitMQ's TLS ports, and to DNS
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: signal-services
+  labels: {app.kubernetes.io/part-of: signal-services}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: signal-services}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: rabbitmq}
+      ports:
+        - {protocol: TCP, port: 5671}    # AMQP over TLS
+        - {protocol: TCP, port: 15671}   # management API over TLS (bootstrap job only needs it)
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: openshift-dns}
+      ports:
+        - {protocol: UDP, port: 5353}
+        - {protocol: TCP, port: 5353}
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}

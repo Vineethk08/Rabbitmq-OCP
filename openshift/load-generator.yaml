@@ -1,12 +1,12 @@
-# Always-on signal generator: sends 100 messages per second to the queue "signals"
+# Always-on load generator: sends --rate messages per second (below) to the queue "signals" in vhost /
 # and reads them back, so messages flow all the time. Restarts by itself if it crashes.
 # Change the rate: edit --rate below (messages per second) and run ./deploy.sh.
-# Stop it: oc scale deployment signals --replicas=0
+# Stop it: oc scale deployment load-generator --replicas=0
 apiVersion: image.openshift.io/v1
 kind: ImageStream
 metadata:
   name: perf-test
-  labels: {app: signals}
+  labels: {app: load-generator}
 spec:
   lookupPolicy:
     local: true
@@ -16,7 +16,7 @@ apiVersion: build.openshift.io/v1
 kind: BuildConfig
 metadata:
   name: perf-test
-  labels: {app: signals}
+  labels: {app: load-generator}
 spec:
   source:
     dockerfile: |
@@ -34,21 +34,21 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: signals
-  labels: {app: signals}
+  name: load-generator
+  labels: {app: load-generator}
   annotations:
     # Start (or restart) the pod when the perf-test image is built
     image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"perf-test:latest"},"fieldPath":"spec.template.spec.containers[0].image"}]'
 spec:
   replicas: 1
   selector:
-    matchLabels: {app: signals}
+    matchLabels: {app: load-generator}
   template:
     metadata:
-      labels: {app: signals}
+      labels: {app: load-generator}
     spec:
       containers:
-        - name: signals
+        - name: load-generator
           image: perf-test:latest
           env:
             - name: RMQ_USER
@@ -63,7 +63,7 @@ spec:
               exec java -jar /perf_test/perf-test.jar \
                 --uri "amqp://$RMQ_USER:$PASS@rabbitmq-cluster:5672/%2F" \
                 --queue signals --auto-delete false --flag persistent \
-                --producers 1 --consumers 1 --rate 20000 --size 200 \
+                --producers 1 --consumers 1 --rate 10000 --size 600 \
                 --interval 60
           resources:
             requests: {cpu: 100m, memory: 256Mi}

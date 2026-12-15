@@ -1,0 +1,59 @@
+# Creates the vhost, exchanges, queues, policies and the four service logins in RabbitMQ.
+# Safe to run again (services/deploy.sh does, on every deploy).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: signal-setup
+  labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: signal-setup}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: signal-services, app.kubernetes.io/name: signal-setup,
+               app.kubernetes.io/component: bootstrap}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false   # it doesn't talk to the OpenShift API
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: bootstrap
+          image: signal-services:latest
+          imagePullPolicy: Always
+          command: ["python", "-m", "signalkit.bootstrap"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: RABBITMQ_MGMT_URL
+              value: https://rabbitmq-cluster.$(POD_NAMESPACE).svc:15671
+            - name: RABBITMQ_CA_FILE
+              value: /var/run/secrets/rabbitmq-ca/service-ca.crt
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts:
+            - {name: ca, mountPath: /var/run/secrets/rabbitmq-ca, readOnly: true}
+            - {name: admin, mountPath: /var/run/secrets/rabbitmq-admin, readOnly: true}
+            - {name: ipflow-exporter, mountPath: /var/run/secrets/amqp/ipflow-exporter, readOnly: true}
+            - {name: netlink-poller, mountPath: /var/run/secrets/amqp/netlink-poller, readOnly: true}
+            - {name: sip-event-feed, mountPath: /var/run/secrets/amqp/sip-event-feed, readOnly: true}
+            - {name: signal-analyzer, mountPath: /var/run/secrets/amqp/signal-analyzer, readOnly: true}
+      volumes:
+        - name: ca
+          configMap: {name: signals-service-ca}
+        - name: admin
+          secret:
+            secretName: rabbitmq-secret
+            defaultMode: 0440
+            items: [{key: username, path: username}, {key: password, path: password}]  # not the Erlang cookie
+        - {name: ipflow-exporter, secret: {secretName: amqp-ipflow-exporter, defaultMode: 0440}}
+        - {name: netlink-poller, secret: {secretName: amqp-netlink-poller, defaultMode: 0440}}
+        - {name: sip-event-feed, secret: {secretName: amqp-sip-event-feed, defaultMode: 0440}}
+        - {name: signal-analyzer, secret: {secretName: amqp-signal-analyzer, defaultMode: 0440}}
