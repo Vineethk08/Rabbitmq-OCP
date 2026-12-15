@@ -1,0 +1,65 @@
+# The same 3-node cluster as openshift/statefulset.yaml, but described for the RabbitMQ Cluster
+# Operator. The operator creates the StatefulSet, services, disks, Erlang cookie and admin user.
+# Pods: rabbitmq-cluster-server-0, -1, -2      Admin login: secret rabbitmq-cluster-default-user
+apiVersion: rabbitmq.com/v1beta1
+kind: RabbitmqCluster
+metadata:
+  name: rabbitmq-cluster        # apps still connect to amqp://rabbitmq-cluster:5672
+spec:
+  replicas: 3
+  # Same image as the Dockerfile, pinned by digest. management, prometheus and
+  # peer_discovery_k8s are turned on by the operator, so no custom build is needed.
+  image: docker.io/library/rabbitmq:4.1.6-management@sha256:086ddfcf6bfce1f0a3fa0c107b4c4916f71a39992f62542f53402b66022eff2b
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {cpu: "2", memory: 2Gi}
+  persistence:
+    storage: 5Gi
+  rabbitmq:
+    # Same settings as openshift/configmap.yaml. Cluster formation is handled by the operator.
+    additionalConfig: |
+      cluster_name = rabbitmq-cluster
+      default_queue_type = quorum
+      quorum_queue.continuous_membership_reconciliation.enabled = true
+      quorum_queue.continuous_membership_reconciliation.target_group_size = 3
+      vm_memory_high_watermark.relative = 0.6
+      disk_free_limit.absolute = 1GB
+  # OpenShift runs pods as a random user ID. Remove the fixed user ID the operator sets by default,
+  # otherwise OpenShift refuses to start the pods.
+  override:
+    statefulSet:
+      spec:
+        template:
+          spec:
+            securityContext: {}
+            containers:
+              - name: rabbitmq
+                securityContext: {}
+            initContainers:
+              - name: setup-container
+                securityContext: {}
+---
+# Web UI over HTTPS
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: rabbitmq-cluster
+spec:
+  to: {kind: Service, name: rabbitmq-cluster}
+  port: {targetPort: management}
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+---
+# Lets OpenShift's Prometheus collect metrics from every node (Observe > Metrics)
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: rabbitmq-cluster
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: rabbitmq-cluster}
+  podMetricsEndpoints:
+    - port: prometheus
+      path: /metrics
+      interval: 5s

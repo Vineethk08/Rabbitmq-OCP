@@ -1,0 +1,55 @@
+# Queues, users and policies as YAML, managed by the Messaging Topology Operator.
+# Edit and re-apply this file instead of clicking in the web UI. Deleting an object here deletes it
+# in RabbitMQ too (except where deletionPolicy: retain says otherwise).
+
+# The "signals" queue: quorum type, so it's copied to all 3 nodes
+apiVersion: rabbitmq.com/v1beta1
+kind: Queue
+metadata:
+  name: signals
+spec:
+  name: signals
+  type: quorum
+  durable: true
+  deletionPolicy: retain        # removing this object won't delete the queue or its messages
+  rabbitmqClusterReference: {name: rabbitmq-cluster}
+---
+# Safety net: a queue that nobody reads stops accepting new messages at 1 GiB instead of filling
+# the disk. Applies to every queue.
+apiVersion: rabbitmq.com/v1beta1
+kind: Policy
+metadata:
+  name: queue-size-limit
+spec:
+  name: queue-size-limit
+  pattern: ".*"
+  applyTo: queues
+  definition:
+    max-length-bytes: 1073741824
+    overflow: reject-publish
+  rabbitmqClusterReference: {name: rabbitmq-cluster}
+---
+# A login for applications, separate from the admin. The operator generates the password and
+# stores it in the secret app-user-user-credentials (keys: username, password).
+apiVersion: rabbitmq.com/v1beta1
+kind: User
+metadata:
+  name: app-user
+spec:
+  tags: []                      # no web UI access
+  rabbitmqClusterReference: {name: rabbitmq-cluster}
+---
+# What app-user may do in vhost "/": publish and read everywhere, create and delete nothing
+# except its own server-named queues.
+apiVersion: rabbitmq.com/v1beta1
+kind: Permission
+metadata:
+  name: app-user-permissions
+spec:
+  vhost: "/"
+  userReference: {name: app-user}
+  permissions:
+    configure: "^amq\\.gen-.*"
+    write: ".*"
+    read: ".*"
+  rabbitmqClusterReference: {name: rabbitmq-cluster}

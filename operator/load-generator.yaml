@@ -1,0 +1,70 @@
+# Always-on signal generator: sends 100 messages per second to the queue "signals"
+# and reads them back, so messages flow all the time. Restarts by itself if it crashes.
+# Change the rate: edit --rate below (messages per second) and run operator/deploy.sh.
+# Stop it: oc scale deployment load-generator --replicas=0
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: perf-test
+  labels: {app: load-generator}
+spec:
+  lookupPolicy:
+    local: true
+---
+# RabbitMQ's PerfTest tool, made readable for OpenShift's random user ID. Builds itself on first apply.
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: perf-test
+  labels: {app: load-generator}
+spec:
+  source:
+    dockerfile: |
+      FROM docker.io/pivotalrabbitmq/perf-test:latest
+      USER root
+      RUN chgrp -R 0 /perf_test && chmod -R g=u,o+r /perf_test
+      USER perf-test
+  strategy:
+    type: Docker
+  output:
+    to: {kind: ImageStreamTag, name: perf-test:latest}
+  triggers:
+    - type: ConfigChange
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-generator
+  labels: {app: load-generator}
+  annotations:
+    # Start (or restart) the pod when the perf-test image is built
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"perf-test:latest"},"fieldPath":"spec.template.spec.containers[0].image"}]'
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: load-generator}
+  template:
+    metadata:
+      labels: {app: load-generator}
+    spec:
+      containers:
+        - name: load-generator
+          image: perf-test:latest
+          env:
+            - name: RMQ_USER
+              valueFrom: {secretKeyRef: {name: rabbitmq-cluster-default-user, key: username}}
+            - name: RMQ_PASS
+              valueFrom: {secretKeyRef: {name: rabbitmq-cluster-default-user, key: password}}
+          command: ["sh", "-c"]
+          args:
+            - |
+              # URL-encode the password (@ : / % would break the connection string)
+              PASS=$(printf '%s' "$RMQ_PASS" | sed 's/%/%25/g; s/@/%40/g; s/:/%3A/g; s#/#%2F#g')
+              exec java -jar /perf_test/perf-test.jar \
+                --uri "amqp://$RMQ_USER:$PASS@rabbitmq-cluster:5672/%2F" \
+                --queue signals --auto-delete false --flag persistent \
+                --producers 1 --consumers 1 --rate 100 --size 200 \
+                --interval 60
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
